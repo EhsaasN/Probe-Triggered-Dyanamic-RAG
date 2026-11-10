@@ -1,5 +1,6 @@
 import streamlit as st
 import requests
+import os
 
 # Configure page
 st.set_page_config(page_title="Mechanistic Hallucination Interceptor", page_icon="🧠", layout="centered")
@@ -8,7 +9,7 @@ st.title("🧠 Mechanistic Hallucination Interceptor")
 st.markdown("Test the Llama 3.2 3B continuous-token probe and dynamic Tavily RAG intervention.")
 
 # FastAPI endpoint URL
-API_URL = "https://unmixed-pork-worsening.ngrok-free.dev/generate"
+API_URL = os.getenv("BACKEND_URL")
 
 # Input form
 with st.form("generation_form"):
