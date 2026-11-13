@@ -8,7 +8,12 @@ st.set_page_config(page_title="Mechanistic Hallucination Interceptor", page_icon
 st.title("🧠 Mechanistic Hallucination Interceptor")
 st.markdown("Test the Llama 3.2 3B continuous-token probe and dynamic Tavily RAG intervention.")
 
-# FastAPI endpoint URL
+# import os
+from dotenv import load_dotenv
+
+# This physically loads the variables from the .env file into the system
+load_dotenv() 
+
 API_URL = os.getenv("BACKEND_URL")
 
 # Input form
