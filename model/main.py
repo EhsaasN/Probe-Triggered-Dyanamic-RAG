@@ -174,6 +174,7 @@ def generate_with_dynamic_rag(req: GenerationRequest):
 # ---------------------------------------------------------
 # 4. API Endpoints & Ngrok Tunnel
 # ---------------------------------------------------------
+
 @app.post("/generate", response_model=GenerationResponse)
 async def generate_endpoint(request: GenerationRequest):
     try:
