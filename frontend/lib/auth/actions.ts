@@ -106,10 +106,14 @@ export async function signupAction(
 
 export async function logoutAction(): Promise<void> {
   const supabase = await createClient();
-  const { error } = await supabase.auth.signOut();
+  const { error } = await supabase.auth.signOut({ scope: "local" });
 
   if (error) {
-    throw new Error("Unable to sign out. Please try again.");
+    console.error("Supabase remote sign-out failed after local sign-out", {
+      status: error.status,
+      code: error.code,
+      name: error.name,
+    });
   }
 
   redirect("/login");
