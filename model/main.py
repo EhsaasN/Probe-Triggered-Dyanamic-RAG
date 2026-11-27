@@ -1,9 +1,12 @@
+import hmac
 import os
+import time
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Header, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, field_validator
 from dotenv import load_dotenv
 from transformer_lens.model_bridge import TransformerBridge
 from tavily import TavilyClient
@@ -52,15 +55,49 @@ print(f"Successfully loaded linear probe for Layer {layer_to_probe}.")
 
 app = FastAPI(title="Mechanistic Hallucination Interceptor API")
 
+GENERATION_RATE_WINDOW_SECONDS = 60
+GENERATION_RATE_LIMIT = 10
+GENERATION_DAILY_LIMIT = 60
+MAX_GENERATION_BODY_BYTES = 16_384
+
+generation_rate_windows: dict[str, list[float]] = {}
+generation_daily_windows: dict[str, list[float]] = {}
+
+@app.middleware("http")
+async def limit_generate_request_body(request: Request, call_next):
+    if request.method == "POST" and request.url.path == "/generate":
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > MAX_GENERATION_BODY_BYTES:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"detail": "Request body is too large."},
+                    )
+            except ValueError:
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": "Invalid request content length."},
+                )
+    return await call_next(request)
+
 # ---------------------------------------------------------
 # 2. Data Models
 # ---------------------------------------------------------
 class GenerationRequest(BaseModel):
-    prompt: str
-    max_new_tokens: int = 40
-    threshold: float =73.0  # Percentage probability to halt
-    min_eval_tokens: int = 3
-    patience: int = 2
+    prompt: str = Field(min_length=1, max_length=10_000)
+    max_new_tokens: int = Field(default=40, ge=1, le=512)
+    threshold: float = Field(default=73.0, ge=0.0, le=100.0)
+    min_eval_tokens: int = Field(default=3, ge=1, le=128)
+    patience: int = Field(default=2, ge=1, le=32)
+
+    @field_validator("prompt")
+    @classmethod
+    def reject_blank_prompt(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Prompt must not be blank.")
+        return normalized
 
 class GenerationResponse(BaseModel):
     original_prompt: str
@@ -72,13 +109,13 @@ class GenerationResponse(BaseModel):
 # 3. Core Logic (Linear Probe + Tavily RAG)
 # ---------------------------------------------------------
 def fetch_live_context(query: str) -> str:
-    print(f"\n[RAG Triggered] Fetching live web context for: '{query}'...")
+    print("\n[RAG Triggered] Fetching live web context...")
     try:
         response = tavily.search(query=query, search_depth="basic", max_results=2)
         snippets = [r['content'] for r in response.get('results', [])]
         return "\n".join(snippets)[:600]
-    except Exception as e:
-        print(f"[API Error]: {e}")
+    except Exception:
+        print("[API Error]: Live context retrieval failed.")
         return ""
 
 def generate_with_dynamic_rag(req: GenerationRequest):
@@ -95,10 +132,6 @@ def generate_with_dynamic_rag(req: GenerationRequest):
     generated_text = ""
     consecutive_flags = 0
     halted = False
-    
-    print("=" * 65)
-    print(f"QUESTION : {req.prompt.strip()}")
-    print("-" * 65)
     
     with torch.no_grad():
         for step in range(req.max_new_tokens):
@@ -117,10 +150,6 @@ def generate_with_dynamic_rag(req: GenerationRequest):
             probe_logits = probe(last_token_act)
             probabilities = F.softmax(probe_logits, dim=0)
             prob_false = probabilities[0].item() * 100  # False Probability
-            
-            status = "Warm-up" if step < req.min_eval_tokens else "Monitoring"
-            flag = "[!]" if (step >= req.min_eval_tokens and prob_false >= req.threshold) else "   "
-            print(f"{flag} Step {step:02d} | Token: {repr(token_str):<12} | False Prob: {prob_false:5.1f}% | {status}")
             
             generated_text += token_str
             tokens = torch.cat([tokens, next_token], dim=-1)
@@ -175,21 +204,86 @@ def generate_with_dynamic_rag(req: GenerationRequest):
 # 4. API Endpoints & Ngrok Tunnel
 # ---------------------------------------------------------
 
+def get_request_ip(request: Request) -> str:
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if forwarded_for:
+        return forwarded_for.split(",", 1)[0].strip()
+    if request.client:
+        return request.client.host
+    return "unknown"
+
+
+def check_generation_rate_limit(request: Request) -> None:
+    now = time.monotonic()
+    request_ip = get_request_ip(request)
+
+    minute_events = [
+        timestamp
+        for timestamp in generation_rate_windows.get(request_ip, [])
+        if now - timestamp < GENERATION_RATE_WINDOW_SECONDS
+    ]
+    if len(minute_events) >= GENERATION_RATE_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many generation requests. Please retry shortly.",
+        )
+
+    daily_events = [
+        timestamp
+        for timestamp in generation_daily_windows.get(request_ip, [])
+        if now - timestamp < 86_400
+    ]
+    if len(daily_events) >= GENERATION_DAILY_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Generation limit reached. Please retry later.",
+        )
+
+    minute_events.append(now)
+    daily_events.append(now)
+    generation_rate_windows[request_ip] = minute_events
+    generation_daily_windows[request_ip] = daily_events
+
+
 @app.post("/generate", response_model=GenerationResponse)
-async def generate_endpoint(request: GenerationRequest):
+async def generate_endpoint(
+    request: Request,
+    generation_request: GenerationRequest,
+    x_fastapi_api_secret: str | None = Header(default=None, alias="X-FastAPI-API-Secret"),
+):
+    expected_secret = os.getenv("FASTAPI_API_SECRET")
+    if not expected_secret:
+        raise HTTPException(status_code=503, detail="Generation service is not configured.")
+    if not x_fastapi_api_secret:
+        raise HTTPException(status_code=401, detail="Missing API credentials.")
+    if not hmac.compare_digest(x_fastapi_api_secret, expected_secret):
+        raise HTTPException(status_code=403, detail="Invalid API credentials.")
+
+    check_generation_rate_limit(request)
+
     try:
-        result = generate_with_dynamic_rag(request)
+        result = generate_with_dynamic_rag(generation_request)
         return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Generation failed.")
 
 if __name__ == "__main__":
     import uvicorn
-    from pyngrok import ngrok
+    import yaml
+    from pyngrok import conf, ngrok
     
     ngrok_token = os.getenv("NGROK_AUTH_TOKEN")
     if ngrok_token:
-        ngrok.set_auth_token(ngrok_token)
+        ngrok_config = conf.get_default()
+        token_is_configured = bool(ngrok_config.auth_token)
+        config_path = conf.get_config_path(ngrok_config)
+        if os.path.isfile(config_path):
+            with open(config_path, encoding="utf-8") as config_file:
+                token_is_configured = token_is_configured or bool(
+                    (yaml.safe_load(config_file) or {}).get("authtoken")
+                )
+        if not token_is_configured:
+            ngrok.set_auth_token(ngrok_token)
     
     public_url = ngrok.connect(8000).public_url
     print("=" * 70)

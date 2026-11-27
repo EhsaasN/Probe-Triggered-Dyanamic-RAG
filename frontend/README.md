@@ -36,10 +36,11 @@ apply [`supabase/migrations/20261124000000_chat_history.sql`](./supabase/migrati
 to the project's SQL editor. The migration enables row-level security and
 restricts both tables to the signed-in owner.
 
-Set `FASTAPI_BASE_URL` and `FASTAPI_GENERATE_PATH` in the server environment.
-For local development, the example values target `http://localhost:8000` and
-`/generate`. Keep these variables server-side; the Next.js API route is the
-only frontend component that calls FastAPI.
+Set `FASTAPI_BASE_URL`, `FASTAPI_GENERATE_PATH`, and `FASTAPI_API_SECRET` in
+the server environment. `FASTAPI_API_SECRET` must contain the same strong secret
+configured in the FastAPI environment. Never use a `NEXT_PUBLIC_` prefix for
+any FastAPI variable or secret. Keep these variables server-side; the Next.js
+API route is the only frontend component that calls FastAPI.
 
 Each submitted question is sent as a standalone prompt using the backend's
 `/generate` contract. Conversation history is persisted for display and retry,

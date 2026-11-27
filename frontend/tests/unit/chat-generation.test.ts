@@ -4,10 +4,13 @@ import {
   GenerationServiceError,
   generateAnswer,
 } from "../../lib/chat/generation-service";
+import { getInitialConversationId } from "../../lib/chat/conversation-selection";
+import { cleanAssistantOutput } from "../../lib/chat/response-format";
 
 const originalFetch = globalThis.fetch;
 const originalBaseUrl = process.env.FASTAPI_BASE_URL;
 const originalGeneratePath = process.env.FASTAPI_GENERATE_PATH;
+const originalApiSecret = process.env.FASTAPI_API_SECRET;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -21,14 +24,22 @@ afterEach(() => {
   } else {
     process.env.FASTAPI_GENERATE_PATH = originalGeneratePath;
   }
+  if (originalApiSecret === undefined) {
+    delete process.env.FASTAPI_API_SECRET;
+  } else {
+    process.env.FASTAPI_API_SECRET = originalApiSecret;
+  }
 });
 
 test("sends the existing /generate contract and accepts an omitted context", async () => {
   process.env.FASTAPI_BASE_URL = "http://127.0.0.1:8000";
   process.env.FASTAPI_GENERATE_PATH = "/generate";
+  process.env.FASTAPI_API_SECRET = "test-server-secret";
   globalThis.fetch = async (input, init) => {
     assert.equal(String(input), "http://127.0.0.1:8000/generate");
     assert.equal(init?.method, "POST");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("X-FastAPI-API-Secret"), "test-server-secret");
     assert.deepEqual(JSON.parse(String(init?.body)), {
       prompt: "Explain probe-triggered retrieval",
       max_new_tokens: 40,
@@ -57,6 +68,7 @@ test("sends the existing /generate contract and accepts an omitted context", asy
 
 test("does not expose backend error details to the browser-facing service", async () => {
   process.env.FASTAPI_BASE_URL = "http://127.0.0.1:8000";
+  process.env.FASTAPI_API_SECRET = "test-server-secret";
   globalThis.fetch = async () =>
     Response.json({ detail: "internal model traceback" }, { status: 500 });
 
@@ -72,4 +84,34 @@ test("does not expose backend error details to the browser-facing service", asyn
       error.kind === "unavailable" &&
       !error.message.includes("traceback"),
   );
+});
+
+test("cleans echoed question and duplicate answer lines from assistant display", () => {
+  const prompt = "What is the temperature in JAPAN right now?";
+  const result = cleanAssistantOutput(
+    `14 °C\nQ. ${prompt}\nA. 14 °C\nQ: ${prompt}`,
+    prompt,
+  );
+
+  assert.equal(result, "14 °C");
+});
+
+test("keeps the requested conversation selected after refresh", () => {
+  const conversations = [
+    {
+      id: "latest",
+      title: "Latest",
+      created_at: "2026-11-25T10:00:00Z",
+      updated_at: "2026-11-25T10:00:00Z",
+    },
+    {
+      id: "previous",
+      title: "Previous",
+      created_at: "2026-11-24T10:00:00Z",
+      updated_at: "2026-11-24T10:00:00Z",
+    },
+  ];
+
+  assert.equal(getInitialConversationId(conversations, "previous"), "previous");
+  assert.equal(getInitialConversationId(conversations, "missing"), "latest");
 });

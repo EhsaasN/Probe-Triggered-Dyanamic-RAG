@@ -1,2 +1,6 @@
+# Python and local environment files
 model/__pycache__
 model/.env
+**/.env
+**/.env.*
+!**/.env*.example

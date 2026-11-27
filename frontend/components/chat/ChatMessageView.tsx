@@ -1,6 +1,7 @@
 "use client";
 
 import type { ChatMessage } from "@/lib/chat/types";
+import { cleanAssistantOutput } from "@/lib/chat/response-format";
 import { Icon } from "@/components/chat/Icon";
 
 type Props = {
@@ -33,6 +34,10 @@ export function ChatMessageView({
     : metadata?.intercepted
       ? "Interception without retrieved context"
       : "Normal generation";
+  const content =
+    message.role === "assistant" && metadata
+      ? cleanAssistantOutput(message.content, metadata.original_prompt)
+      : message.content;
 
   return (
     <article
@@ -76,7 +81,7 @@ export function ChatMessageView({
               : "rounded-tl-md border border-white/[0.07] bg-white/[0.035] text-slate-200"
           }`}
         >
-          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          <p className="whitespace-pre-wrap break-words">{content}</p>
         </div>
 
         {failure && (

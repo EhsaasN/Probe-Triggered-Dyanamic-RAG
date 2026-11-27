@@ -14,7 +14,8 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Probe Triggered Dynamic RAG",
-  description: "Frontend for the Probe Triggered Dynamic RAG application",
+  description:
+    "Probe-triggered dynamic retrieval for focused, context-aware AI answers.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

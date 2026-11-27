@@ -16,8 +16,9 @@ export class GenerationServiceError extends Error {
 function getGenerateUrl() {
   const baseUrl = process.env.FASTAPI_BASE_URL;
   const generatePath = process.env.FASTAPI_GENERATE_PATH ?? "/generate";
+  const apiSecret = process.env.FASTAPI_API_SECRET;
 
-  if (!baseUrl || !generatePath.startsWith("/")) {
+  if (!baseUrl || !apiSecret || !generatePath.startsWith("/")) {
     throw new GenerationServiceError(
       "The model service is not configured.",
       "configuration",
@@ -72,12 +73,22 @@ export async function generateAnswer(
   settings: GenerationSettings,
 ): Promise<GenerationResponse> {
   const url = getGenerateUrl();
+  const apiSecret = process.env.FASTAPI_API_SECRET;
+  if (!apiSecret) {
+    throw new GenerationServiceError(
+      "The model service is not configured.",
+      "configuration",
+    );
+  }
   let response: Response;
 
   try {
     response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-FastAPI-API-Secret": apiSecret,
+      },
       body: JSON.stringify({ prompt, ...settings }),
       cache: "no-store",
       signal: AbortSignal.timeout(120_000),

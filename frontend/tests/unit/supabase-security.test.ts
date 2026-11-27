@@ -9,7 +9,45 @@ import {
 import {
   getAuthCallbackRedirectUrl,
 } from "../../lib/auth/callback-redirect";
+import {
+  createSupabaseFetchWithTimeout,
+  waitForSupabase,
+} from "../../lib/supabase/fetch";
 import { GET as authCallback } from "../../app/auth/callback/route";
+
+test("aborts a Supabase request when its timeout expires", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestSignal: AbortSignal | undefined;
+
+  globalThis.fetch = ((_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      requestSignal = init?.signal as AbortSignal;
+      const rejectIfAborted = () => reject(requestSignal?.reason);
+      if (requestSignal.aborted) {
+        rejectIfAborted();
+      } else {
+        requestSignal.addEventListener("abort", rejectIfAborted, {
+          once: true,
+        });
+      }
+    })) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      createSupabaseFetchWithTimeout(5)("https://project.supabase.co"),
+      { name: "TimeoutError" },
+    );
+    assert.equal(requestSignal?.aborted, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("returns a timeout result when a Supabase operation exceeds its limit", async () => {
+  const result = await waitForSupabase(new Promise<never>(() => {}), 5);
+
+  assert.deepEqual(result, { status: "timeout" });
+});
 
 test("accepts only a publishable key and approved public Supabase variables", () => {
   const config = validatePublicSupabaseEnvironment({

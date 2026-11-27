@@ -69,3 +69,21 @@ No Critical or High findings were evidenced by the source review. The highest pr
 3. Bound request size and all generation parameters in the backend schema.
 4. Remove sensitive prompt logging and avoid returning raw exception details.
 5. Verify live Supabase RLS and cookie settings; add security headers and pin/scan backend dependencies.
+
+## Remediation implementation status
+
+- Replaced credential-shaped values in tracked example environment files with named placeholders.
+- Added a server-side `FASTAPI_API_SECRET` shared-secret check to `/generate` using constant-time comparison.
+- Added Pydantic bounds for prompts and generation settings, a request-body size limit, and in-process per-IP generation limits.
+- Removed prompt and retrieved-context values from the reviewed log output and replaced raw generation exception details with safe API errors.
+- Added Next.js security headers and a CSP that allows the reviewed Supabase and local development origins.
+- Added per-user in-memory rate limiting to the Next.js generation route.
+- Reworked the public landing page with original Probe Triggered RAG copy and a responsive product/workflow preview.
+- Pinned direct Python dependencies to the tested local versions; updated `python-dotenv` to the patched `1.2.2` release.
+
+### Remaining manual items
+
+- Configure the same strong `FASTAPI_API_SECRET` value in the Next.js server environment and Colab secret/environment. The value must not be committed or placed in `NEXT_PUBLIC_*`.
+- Put the actual provider credentials and ngrok token only in ignored `.env` files or platform secrets.
+- Rotate the Hugging Face, Tavily, and ngrok credentials if the previously exposed values were real and reused.
+- Upgrade Torch or Starlette only after compatibility testing. Current audits identified advisories in Torch `2.9.1` and the Starlette version resolved for FastAPI `0.122.0`.

@@ -11,6 +11,7 @@ import type {
   GenerationResponse,
   GenerationSettings,
 } from "@/lib/chat/types";
+import { checkRateLimit } from "@/lib/security/rate-limit";
 
 export const maxDuration = 150;
 
@@ -67,6 +68,17 @@ export async function POST(request: Request) {
   const session = await getChatSession();
   if ("response" in session) {
     return session.response;
+  }
+
+  const rateLimit = checkRateLimit(`generation:${session.user.id}`, 20, 200);
+  if (!rateLimit.allowed) {
+    return Response.json(
+      { error: "Too many generation requests. Please retry shortly." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
+      },
+    );
   }
 
   let body: unknown;

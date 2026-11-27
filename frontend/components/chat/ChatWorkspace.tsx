@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createConversation,
   deleteConversation,
@@ -15,6 +15,7 @@ import {
   type Conversation,
   type GenerationSettings,
 } from "@/lib/chat/types";
+import { getInitialConversationId } from "@/lib/chat/conversation-selection";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatMessageView } from "@/components/chat/ChatMessageView";
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
@@ -36,6 +37,16 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error
     ? error.message
     : "Something went wrong. Please try again.";
+}
+
+function updateConversationUrl(conversationId: string | null) {
+  const url = new URL(window.location.href);
+  if (conversationId) {
+    url.searchParams.set("conversationId", conversationId);
+  } else {
+    url.searchParams.delete("conversationId");
+  }
+  window.history.replaceState(null, "", url);
 }
 
 export function ChatWorkspace() {
@@ -65,6 +76,7 @@ export function ChatWorkspace() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const conversationRequestRef = useRef(0);
+  const didRestoreConversationRef = useRef(false);
 
   const selectedConversation =
     conversations.find((conversation) => conversation.id === selectedId) ??
@@ -95,6 +107,86 @@ export function ChatWorkspace() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isGenerating]);
 
+  const handleSelectConversation = useCallback(
+    async (conversationId: string) => {
+      if (isSubmitting || isGenerating) return;
+
+      const requestId = ++conversationRequestRef.current;
+      setSelectedId(conversationId);
+      updateConversationUrl(conversationId);
+      setMessages([]);
+      setMessageFailures({});
+      setConversationError(null);
+      setPageError(null);
+      setIsLoadingConversation(true);
+      setMobileSidebarOpen(false);
+
+      try {
+        const result = await getConversation(conversationId);
+        if (conversationRequestRef.current !== requestId) return;
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === result.conversation.id
+              ? result.conversation
+              : conversation,
+          ),
+        );
+        setMessages(result.messages);
+        const answeredMessageIds = new Set(
+          result.messages
+            .filter(
+              (message) =>
+                message.role === "assistant" && message.reply_to_message_id,
+            )
+            .map((message) => message.reply_to_message_id),
+        );
+        setMessageFailures(
+          Object.fromEntries(
+            result.messages
+              .filter(
+                (message) =>
+                  message.role === "user" &&
+                  !answeredMessageIds.has(message.id),
+              )
+              .map((message) => [
+                message.id,
+                {
+                  message:
+                    "No response was saved for this prompt. You can safely retry it.",
+                  persisted: true,
+                },
+              ]),
+          ),
+        );
+      } catch (error) {
+        if (conversationRequestRef.current === requestId) {
+          setConversationError(getErrorMessage(error));
+        }
+      } finally {
+        if (conversationRequestRef.current === requestId) {
+          setIsLoadingConversation(false);
+        }
+      }
+    },
+    [isGenerating, isSubmitting],
+  );
+
+  useEffect(() => {
+    if (isLoadingHistory || didRestoreConversationRef.current) return;
+
+    didRestoreConversationRef.current = true;
+    const requestedId = new URLSearchParams(window.location.search).get(
+      "conversationId",
+    );
+    const conversationId = getInitialConversationId(
+      conversations,
+      requestedId,
+    );
+    if (conversationId) {
+      void handleSelectConversation(conversationId);
+    }
+  }, [conversations, handleSelectConversation, isLoadingHistory]);
+
   async function handleNewConversation() {
     if (isCreatingConversation || isSubmitting || isGenerating) return;
 
@@ -105,6 +197,7 @@ export function ChatWorkspace() {
       const conversation = await createConversation();
       setConversations((current) => [conversation, ...current]);
       setSelectedId(conversation.id);
+      updateConversationUrl(conversation.id);
       setMessages([]);
       setConversationError(null);
       setMessageFailures({});
@@ -114,66 +207,6 @@ export function ChatWorkspace() {
       setPageError(getErrorMessage(error));
     } finally {
       setIsCreatingConversation(false);
-    }
-  }
-
-  async function handleSelectConversation(conversationId: string) {
-    if (isSubmitting || isGenerating) return;
-
-    const requestId = ++conversationRequestRef.current;
-    setSelectedId(conversationId);
-    setMessages([]);
-    setMessageFailures({});
-    setConversationError(null);
-    setPageError(null);
-    setIsLoadingConversation(true);
-    setMobileSidebarOpen(false);
-
-    try {
-      const result = await getConversation(conversationId);
-      if (conversationRequestRef.current !== requestId) return;
-      setConversations((current) =>
-        current.map((conversation) =>
-          conversation.id === result.conversation.id
-            ? result.conversation
-            : conversation,
-        ),
-      );
-      setMessages(result.messages);
-      const answeredMessageIds = new Set(
-        result.messages
-          .filter(
-            (message) =>
-              message.role === "assistant" && message.reply_to_message_id,
-          )
-          .map((message) => message.reply_to_message_id),
-      );
-      setMessageFailures(
-        Object.fromEntries(
-          result.messages
-            .filter(
-              (message) =>
-                message.role === "user" &&
-                !answeredMessageIds.has(message.id),
-            )
-            .map((message) => [
-              message.id,
-              {
-                message:
-                  "No response was saved for this prompt. You can safely retry it.",
-                persisted: true,
-              },
-            ]),
-        ),
-      );
-    } catch (error) {
-      if (conversationRequestRef.current === requestId) {
-        setConversationError(getErrorMessage(error));
-      }
-    } finally {
-      if (conversationRequestRef.current === requestId) {
-        setIsLoadingConversation(false);
-      }
     }
   }
 
@@ -193,6 +226,7 @@ export function ChatWorkspace() {
       if (selectedId === conversation.id) {
         conversationRequestRef.current += 1;
         setSelectedId(null);
+        updateConversationUrl(null);
         setMessages([]);
         setConversationError(null);
       }
@@ -219,6 +253,7 @@ export function ChatWorkspace() {
         conversationId = conversation.id;
         setConversations((current) => [conversation, ...current]);
         setSelectedId(conversation.id);
+        updateConversationUrl(conversation.id);
       } catch (error) {
         setPageError(getErrorMessage(error));
         setIsSubmitting(false);
@@ -358,7 +393,10 @@ export function ChatWorkspace() {
   }
 
   const isEmptyConversation =
-    !isLoadingConversation && messages.length === 0 && !conversationError;
+    !isLoadingHistory &&
+    !isLoadingConversation &&
+    messages.length === 0 &&
+    !conversationError;
 
   return (
     <div className="flex h-[100dvh] min-h-[560px] overflow-hidden bg-[#090d14] text-slate-100">

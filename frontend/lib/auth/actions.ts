@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getAppUrl } from "@/lib/supabase/config";
+import { supabaseAuthFetch } from "@/lib/supabase/fetch";
 
 export type AuthActionState = {
   error?: string;
@@ -26,7 +27,16 @@ function readCredentials(formData: FormData) {
   return { email, password } as const;
 }
 
-function getAuthErrorMessage(error: { code?: string; message: string }) {
+function getAuthErrorMessage(error: {
+  code?: string;
+  message: string;
+  name?: string;
+  status?: number;
+}) {
+  if (error.name === "AuthRetryableFetchError" || error.status === 0) {
+    return "Could not reach Supabase within 10 seconds. Check your connection and try again.";
+  }
+
   switch (error.code) {
     case "invalid_credentials":
       return "The email or password is incorrect.";
@@ -51,7 +61,7 @@ export async function loginAction(
     return credentials;
   }
 
-  const supabase = await createClient();
+  const supabase = await createClient(supabaseAuthFetch);
   const { error } = await supabase.auth.signInWithPassword(credentials);
 
   if (error) {
@@ -77,7 +87,7 @@ export async function signupAction(
     return { error: "The passwords do not match." };
   }
 
-  const supabase = await createClient();
+  const supabase = await createClient(supabaseAuthFetch);
   const { data, error } = await supabase.auth.signUp({
     ...credentials,
     options: {
