@@ -184,11 +184,11 @@ async def generate_endpoint(request: GenerationRequest):
 
 if __name__ == "__main__":
     import uvicorn
-    from pyngrok import ngrok
-    
+    from pyngrok import conf, ngrok
+
     ngrok_token = os.getenv("NGROK_AUTH_TOKEN")
     if ngrok_token:
-        ngrok.set_auth_token(ngrok_token)
+        conf.get_default().auth_token = ngrok_token
     
     public_url = ngrok.connect(8000).public_url
     print("=" * 70)
